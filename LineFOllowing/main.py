@@ -197,11 +197,6 @@ def analyze_frame(frame):
     }
 
 
-def detect_shelf(analysis):
-    """Placeholder: return True when your shelf marker is detected."""
-    return False
-
-
 def show_debug(analysis, status=None):
     """Draw boundaries, fitted lines, errors, and show the windows. Returns True if Q pressed."""
     frame = analysis["frame"]
@@ -247,13 +242,14 @@ def show_debug(analysis, status=None):
 # ----------------------------------------------------------------------
 # Function 1: follow the line until a fork or shelf
 # ----------------------------------------------------------------------
-def follow_line(sock, cam):
+def follow_line(sock, cam, lookingForFork):
     """
-    Steers on the full-frame error (offset + angle) until a fork or shelf is detected.
+    Steers on the full-frame error (offset + angle) until a fork or obstacle is detected.
     Returns (sock, result) where result is "fork", "shelf", or "quit".
     """
     cam.flush()
     fork_frames = 0
+    blocked = False          # NEW: must exist before the loop
 
     while True:
         sock, frame = cam.read(sock)
@@ -262,24 +258,37 @@ def follow_line(sock, cam):
 
         a = analyze_frame(frame)
 
-        # Require several consecutive frames to avoid false forks.
-        if a["wide_fork"]:
-            fork_frames += 1
-            print(f"Possible fork: {fork_frames}")
-        else:
-            fork_frames = 0
+        if lookingForFork:
+            # Require several consecutive frames to avoid false forks.
+            if a["wide_fork"]:
+                fork_frames += 1
+                print(f"Possible fork: {fork_frames}")
+            else:
+                fork_frames = 0
 
-        if fork_frames >= FORK_CONFIRM_FRAMES:
-            print("Fork detected. Stopping.")
-            sock = send_command(sock, "999\n")
-            show_debug(a, "FORK DETECTED - STOPPED")
-            return sock, "fork"
+            if fork_frames >= FORK_CONFIRM_FRAMES:
+                print("Fork detected. Stopping.")
+                sock = send_command(sock, "999\n")
+                show_debug(a, "FORK DETECTED - STOPPED")
+                return sock, "fork"
 
-        if detect_shelf(a):
-            print("Shelf detected. Stopping.")
+        # Only change the flag when a message actually arrives (None = no news).
+        msg = obstacle_message(sock)
+        if msg == "OBSTACLE":
+            blocked = True
+        elif msg == "CLEAR":
+            blocked = False
+
+        if blocked:
+            print("Obstacle detected. Stopping.")
             sock = send_command(sock, "999\n")
-            show_debug(a, "SHELF DETECTED - STOPPED")
+            show_debug(a, "OBSTACLE - STOPPED")
             return sock, "shelf"
+
+        # if blocked: # USE TO WAIT INSTEAD OF STOP
+        #     sock = send_command(sock, "STOP\n")
+        #     show_debug(a, "OBSTACLE - WAITING")
+        #     continue
 
         # Normal following: full-frame error.
         error = a["full_error"]
@@ -291,11 +300,10 @@ def follow_line(sock, cam):
         if show_debug(a):
             return sock, "quit"
 
-
 # ----------------------------------------------------------------------
 # Function 2: steer on a chosen region's error until it's centered
 # ----------------------------------------------------------------------
-def turn_to_branch(sock, cam, branch):
+def turn_to_branch(sock, amount, branch):
     if branch not in ("left", "right", "middle"):
         raise ValueError(f"branch must be 'left', 'right', or 'middle', got {branch!r}")
 
@@ -306,15 +314,15 @@ def turn_to_branch(sock, cam, branch):
     # If turning left or right follow procedure otherwise go straight.
     if branch == "left":
         sock = send_command(sock, f"{0:.3f}\n")
-        time.sleep(0.25)
+        time.sleep(0.1)
         sock = send_command(sock, f"{-30:.3f}\n")
-        time.sleep(1.1)
+        time.sleep(2 * amount)
         sock = send_command(sock, "STOP\n")
     elif branch == "right":
         sock = send_command(sock, f"{0:.3f}\n")
-        time.sleep(0.25)
+        time.sleep(0.1)
         sock = send_command(sock, f"{30:.3f}\n")
-        time.sleep(1.1)
+        time.sleep(2 * amount)
         sock = send_command(sock, "STOP\n")
 
     return sock, "centered"
@@ -330,26 +338,49 @@ def main():
     debug=0)
 
     time.sleep(2)
-    sock = socket_setup()
+    sockAT = socket_setup(APRIL_TAG_IP)
+    sockLF = socket_setup(LINE_FOLLOW_IP)
 
     line_follow_camera = Camera(line_follow_url)
-    #try:
-        #sock = send_command(sock, "999\n")
-        #sock, result = turn_to_branch(sock, line_follow_camera, "right")
-    try:
+    april_tag_camera = Camera(april_tag_url)
+    # try:
+    #     while True:
+    #         # sock, frame = april_tag_camera.read(sockAT)
+    #         # if frame is None:
+    #         #     continue
+    #         # d = get_direction(detector, frame)
+    #         # print(d)
+
+    #         msg = obstacle_message(sockLF)
+    #         print(msg)
+    #         if msg == "OBSTACLE":
+    #             print("blocked")
+    #         elif msg == "CLEAR":
+    #             print("not blocked")
+    #         time.sleep(0.01)
+    try: 
+        sockLF, result = turn_to_branch(sockLF, 6, "right")  # pick your branch
+
+    # try:
        
-        sock, result = follow_line(sock, line_follow_camera)
+    #     sockLF, result = follow_line(sockLF, line_follow_camera, True)
     
-        if result == "fork":
-            sock, result = turn_to_branch(sock, line_follow_camera, "right")  # pick your branch
-            if result == "centered":
-                sock, result = follow_line(sock, line_follow_camera)
+    #     if result == "fork":
+    #         sockLF, result = turn_to_branch(sockLF, 1, "right")  # pick your branch
+            
+    #         if result == "centered":
+    #             print("GOING TO SHELF")
+    #             sockLF, result = follow_line(sockLF, line_follow_camera, False)
+    #             if result == "shelf":
+    #                 print("SPINNING")
+    #                 sockLF, result = turn_to_branch(sockLF, 5, "right")  # pick your branch
+    
                 
 
     except Exception as e:
         print(f"Unexpected error: {e}")
     finally:
-        sock = send_command(sock, "999\n")
+        sockLF = send_command(sockLF, "999\n")
         line_follow_camera.release()
         cv2.destroyAllWindows()
         print("Exiting Program")
