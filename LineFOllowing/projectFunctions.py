@@ -3,6 +3,7 @@ import cv2
 import socket
 import numpy as np
 import time
+import select
 
 APRIL_TAG_IP = "192.168.50.213"
 LINE_FOLLOW_IP = "192.168.50.214"
@@ -16,8 +17,41 @@ isAtFork = False
 isAtShelf = False
 angle_weight = 10
 
+TAG_DIRECTIONS = {
+    45: "straight",
+    46: "left",
+    47: "right",
+}
 
-def socket_setup():
+
+_rx_buf = ""
+
+def obstacle_message(sock):
+    """Returns the latest "OBSTACLE" or "CLEAR" seen, else None. Never blocks."""
+    global _rx_buf
+
+    while True:
+        ready, _, _ = select.select([sock], [], [], 0)
+        if not ready:
+            break
+        data = sock.recv(1024)
+        print("GOT:", data)
+        if not data:          # connection closed
+            break
+        _rx_buf += data.decode(errors="ignore")
+
+    latest = None
+    while "\n" in _rx_buf:
+        line, _rx_buf = _rx_buf.split("\n", 1)
+        line = line.strip()
+        print("LINE:", repr(line))
+        if line in ("OBSTACLE", "CLEAR", "ARD:OBSTACLE", "ARD:CLEAR"):
+            latest = line.replace("ARD:", "")
+
+    return latest
+
+
+def socket_setup(ip):
     """Connect to the ESP32, retrying until successful."""
     while True:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -28,9 +62,9 @@ def socket_setup():
         try:
             print(
                 f"Connecting to ESP32 at "
-                f"{APRIL_TAG_IP}:{TCP_PORT}..."
+                f"{ip}:{TCP_PORT}..."
             )
-            sock.connect((LINE_FOLLOW_IP, TCP_PORT))
+            sock.connect((ip, TCP_PORT))
 
             # Use a blocking socket with a timeout.
             # Do NOT use setblocking(False) with sendall().
@@ -93,6 +127,35 @@ def getAprilTagIDs(detector, frame):
             print("Tag ID:", tag.tag_id)
     else:
         print("No AprilTags detected")
+
+def get_direction(detector, frame):
+    """
+    Detect AprilTags and return "straight", "left", or "right".
+    Returns "none" if no known tag is visible.
+    If several known tags are visible, the largest (closest) one wins.
+    """
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    tags = detector.detect(gray)
+
+    best_direction = "none"
+    best_area = 0.0
+
+    for tag in tags:
+        print("Tag ID:", tag.tag_id)
+
+        direction = TAG_DIRECTIONS.get(tag.tag_id)
+        if direction is None:
+            continue  # tag we don't have a direction for
+
+        area = cv2.contourArea(np.asarray(tag.corners, dtype=np.float32))
+        if area > best_area:
+            best_area = area
+            best_direction = direction
+
+    if not tags:
+        print("No AprilTags detected")
+
+    return best_direction
 
 # --------------------------------------------------
 # Helper function: Detect and fit a line in one region
