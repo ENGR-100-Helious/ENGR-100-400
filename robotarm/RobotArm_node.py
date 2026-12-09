@@ -1,12 +1,14 @@
 import math
-import serial
 import json
-
+import socket
 import time
 
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
+
+ARM_IP = "192.168.50.213"
+ARM_PORT = 5006
 
 L1 = 78.7
 L2 = 125
@@ -46,6 +48,7 @@ def ArcToDegree (theta1, theta2, theta3):
 class RobotArmNode(Node):
     def __init__(self):
         super().__init__("robotarm_node")
+        self.state = "IDLE"
 
         self.mission_sub = self.create_subscription(
             String,
@@ -60,13 +63,25 @@ class RobotArmNode(Node):
             10
         )
 
+        self.arm_sock = self.connect_arm()
 
-        self.state = "IDLE"
-        self.arduino = serial.Serial(
-            port = "/dev/cu.wchusbserial10",
-            baudrate = 115200,
-            timeout = 1
+    def connect_arm(self):
+        sock = socket.create_connection(
+            (ARM_IP, ARM_PORT),
+            timeout = 3
         )
+
+        sock.setsockopt (
+            socket.IPPROTO_TCP,
+            socket.TCP_NODELAY,
+            1
+        )
+
+
+        self.get_logger().info(
+            f"Connected to Arm ESP32:{ARM_IP}:{ARM_PORT}"
+        )
+        return sock
 
     def mission_callback(self, msg):
         try:
@@ -86,7 +101,7 @@ class RobotArmNode(Node):
                 self.transition_to("LOADING")
                 try:
                     success = self.ArmGrab(106.6, 74.62, -70, 45.25, -131.4, -28.1)
-                except(serial.SerialException, ValueError) as e:
+                except (OSError, ValueError) as e:
                     self.get_logger().error(str(e))
                     success = False
                     
@@ -107,7 +122,7 @@ class RobotArmNode(Node):
                 self.transition_to("UNLOADING")
                 try:
                     success = self.ArmGrab(45.25, -131.4, -28.1, 106.6, 74.62, -70)
-                except(serial.SerialException, ValueError) as e:
+                except (OSError, ValueError) as e:
                     self.get_logger().error(str(e))
                     success = False
 
@@ -147,10 +162,21 @@ class RobotArmNode(Node):
             detail = f"{old_state} -> {new_state}"
         )
 
-    def SerialSend(self,angle1, angle2, angle3, gripper):
-        message = f"{round(angle1)},{round(angle2)},{round(angle3)},{round(gripper)}\n"
-        self.arduino.write(message.encode("utf-8"))
-        print(f"sending:{message.strip()}")
+
+    def send_angles(self, angle1, angle2, angle3, gripper):
+        """Send shoulder, elbow, base, gripper angles to the tag/arm ESP32."""
+        angles = [
+            round(angle1),
+            round(angle2),
+            round(angle3),
+            round(gripper)
+        ]
+        if any(angle < 0 or angle > 180 for angle in angles):
+            raise ValueError(f"Arm angle outside 0..180: {angles}")
+        message = f"{angles[0]}, {angles[1]}, {angles[2]}, {angles[3]}\n"
+        self.arm_sock.sendall(message.encode("utf-8"))
+
+        self.get_logger().info(f"Sent arm angles: {message.strip()}")
 
     def ArmGrab(self, start_x, start_y, start_z, end_x, end_y, end_z):
 
@@ -173,49 +199,53 @@ class RobotArmNode(Node):
         angle1, angle2, angle3 = ArcToDegree(theta1, theta2, theta3)
         angle4, angle5, angle6 =ArcToDegree(theta4, theta5, theta6)
 
-        self.SerialSend(90, 90,90, 80)
+        self.send_angles(90, 90,90, 80)
         time.sleep(2)
 
-        self.SerialSend(angle1, angle2, angle3, 80)
+        self.send_angles(angle1, angle2, angle3, 80)
         time.sleep(3)
 
-        self.SerialSend(angle1, angle2, angle3, 110)
+        self.send_angles(angle1, angle2, angle3, 110)
         time.sleep(1)
 
-        self.SerialSend(90, 90,90,110)
+        self.send_angles(90, 90,90,110)
         time.sleep(3)
 
         print("grab the object and go back to original")
 
-        self.SerialSend(angle4, angle5, angle6, 110)
+        self.send_angles(angle4, angle5, angle6, 110)
         time.sleep(3)
 
-        self.SerialSend(angle4, angle5, angle6, 80)
+        self.send_angles(angle4, angle5, angle6, 80)
         time.sleep(3)
 
-        self.SerialSend(90, 90, 90, 90)
+        self.send_angles(90, 90, 90, 90)
         time.sleep(2)
         print("transport complete")
         return True
 
-
 def main():
     rclpy.init()
-
-    node = RobotArmNode()
+    node = None
 
     try:
+        node = RobotArmNode()
         rclpy.spin(node)
 
     except KeyboardInterrupt:
         pass
+
+    except OSError as e:
+        print(f"Communication error: {e}")
+
     finally:
-        node.destroy_node()
-        node.arduino.close()
+        if node is not None:
+            node.arm_sock.close()
+            node.destroy_node()
 
         if rclpy.ok():
             rclpy.shutdown()
 
-if __name__=="__main__":
-    main()
 
+if __name__ == "__main__":
+    main()

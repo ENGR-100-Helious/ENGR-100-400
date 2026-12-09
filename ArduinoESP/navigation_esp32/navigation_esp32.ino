@@ -4,6 +4,7 @@
 // Select camera model
 #define CAMERA_MODEL_AI_THINKER  // Has PSRAM
 #include "camera_pins.h"
+#include "camera_stream.h"
 #define port 5005
 
 const char *ssid_STA = "ENGR100-400";     //Enter the router name
@@ -17,8 +18,6 @@ IPAddress gateway(192, 168, 50, 1);     //gateway for this device is the AP/Obje
 IPAddress subnet(255, 255, 255, 0);
 
 WiFiServer server(port);
-
-void startCameraServer();
 
 // define PID control constants
 #define K_P 0.05
