@@ -82,7 +82,7 @@ class RobotArmNode(Node):
         action = data.get("action")
 
         if self.state == "IDLE":
-            if(action == "at loading area"):
+            if(action == "start"):
                 self.transition_to("LOADING")
                 try:
                     success = self.ArmGrab(0, 0, 0, 0, 0,0)
