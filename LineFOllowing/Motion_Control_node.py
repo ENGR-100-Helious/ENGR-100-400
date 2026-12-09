@@ -40,6 +40,7 @@ FORK_MIN_AREA_FRAC = 0.005   # ignore contours smaller than this fraction of the
 CENTER_TOLERANCE = 0.1       # |middle error| below this counts as centered (tune to your units)
 CENTER_CONFIRM_FRAMES = 3    # consecutive centered frames needed to finish a turn
 TURN_TIMEOUT = 10.0          # seconds before turn_to_branch gives up
+TAG_WAIT_TIMEOUT = 5.0       # stay stopped if no known shelf tag is found
 
 
 
@@ -71,7 +72,8 @@ class MotionControllNode(Node):
         debug=0)
 
         time.sleep(2)
-        self.sockAT = socket_setup(APRIL_TAG_IP)
+        # Only the navigation ESP32 accepts drive commands. The tag/arm ESP32
+        # provides its camera stream over HTTP and arm commands on port 5006.
         self.sockLF = socket_setup(LINE_FOLLOW_IP)
 
         self.line_follow_camera = Camera(line_follow_url)
@@ -135,8 +137,6 @@ class MotionControllNode(Node):
             self.sockLF = send_command(self.sockLF, "999\n")
         finally:
             self.sockLF.close()
-            self.sockAT.close()
-
             self.line_follow_camera.release()
             self.april_tag_camera.release()
             cv2.destroyAllWindows()
@@ -148,18 +148,24 @@ class MotionControllNode(Node):
         if result != "fork":
             return False
 
-        direction = ""
-        while True:
-            self.sockAT, frame = self.april_tag_camera.read(self.sockAT)
+        direction = "none"
+        deadline = time.monotonic() + TAG_WAIT_TIMEOUT
+        while time.monotonic() < deadline:
+            _, frame = self.april_tag_camera.read()
             if frame is None:
                 continue
 
             direction = get_direction(self.detector, frame)
             print(direction)
         
-            if direction != "None":
+            if direction != "none":
                 break
 
+        if direction == "none":
+            self.get_logger().error("No known AprilTag direction found at the fork")
+            return False
+
+        # This turn reaches the shelf aisle; the tag selects the final branch.
         self.sockLF, result = turn_to_branch(self.sockLF, .75, "right")
 
         if result != "centered":
@@ -213,13 +219,14 @@ class Camera:
         self.vid = None
         self.failures = 0
 
-    def read(self, sock):
-        """Returns (sock, frame). frame is None if no usable frame this call."""
+    def read(self, sock=None):
+        """Return (control socket, frame); a camera without motors passes no socket."""
         if self.vid is None:
             self.vid = open_video(self.url)
             if self.vid is None:
                 print("Camera stream unavailable.")
-                sock = send_command(sock, "STOP\n")
+                if sock is not None:
+                    sock = send_command(sock, "STOP\n")
                 time.sleep(RECONNECT_DELAY)
                 return sock, None
 
@@ -230,7 +237,8 @@ class Camera:
             print(f"Failed to read camera frame ({self.failures}/{MAX_VIDEO_FAILURES}).")
 
             # Stop rather than following an old camera frame.
-            sock = send_command(sock, "STOP\n")
+            if sock is not None:
+                sock = send_command(sock, "STOP\n")
 
             if self.failures >= MAX_VIDEO_FAILURES:
                 self.release()

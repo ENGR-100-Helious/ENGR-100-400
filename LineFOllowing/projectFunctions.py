@@ -18,7 +18,7 @@ isAtShelf = False
 angle_weight = 10
 
 TAG_DIRECTIONS = {
-    45: "straight",
+    45: "middle",
     46: "left",
     47: "right",
 }
@@ -79,7 +79,7 @@ def socket_setup(ip):
             time.sleep(RECONNECT_DELAY)
 
 def send_command(sock, message):
-    """Send a command and reconnect automatically if the socket fails."""
+    """Send a drive command to the navigation ESP32, reconnecting if needed."""
     while True:
         try:
             sock.sendall(message.encode("utf-8"))
@@ -95,7 +95,7 @@ def send_command(sock, message):
                 pass
 
             # Wait for a new connection, then retry the command.
-            sock = socket_setup()
+            sock = socket_setup(LINE_FOLLOW_IP)
 
 def open_video(url):
 
@@ -130,7 +130,7 @@ def getAprilTagIDs(detector, frame):
 
 def get_direction(detector, frame):
     """
-    Detect AprilTags and return "straight", "left", or "right".
+    Detect AprilTags and return "middle", "left", or "right".
     Returns "none" if no known tag is visible.
     If several known tags are visible, the largest (closest) one wins.
     """
