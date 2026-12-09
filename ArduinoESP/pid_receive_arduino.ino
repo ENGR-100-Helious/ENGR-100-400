@@ -9,7 +9,16 @@ int topspeed = 255;
 const int trigPin = 12; //GOLD WIRE
 const int echoPin = 13; //BROWN WIRE
 
-int MIN_MOTOR_SPEED = 115;
+int MIN_MOTOR_SPEED = 100;
+
+// globals
+bool obstacle = false;
+int closeCount = 0;
+int farCount = 0;
+const int STOP_CM = 8;
+const int CLEAR_CM = 12;   // must back off further than STOP_CM before clearing
+const int CONFIRM = 3;     // consecutive readings needed to change state
+
 
 void Set_Speed(int Left, int Right)
 {
@@ -115,15 +124,37 @@ void process_direction(char direction) {
   }
 }
 
+void updateObstacle() {
+  int cm = ultrasonicsensorcheck();
+  if (cm <= 0) return;                 // ignore timeouts / no echo
+
+  if (!obstacle) {
+    if (cm <= STOP_CM) {
+      if (++closeCount >= CONFIRM) {
+        obstacle = true;
+        closeCount = 0;
+        stopcar();                     // stop immediately on the transition
+        Serial.println("OBSTACLE");
+      }
+    } else {
+      closeCount = 0;
+    }
+  } else {
+    if (cm >= CLEAR_CM) {
+      if (++farCount >= CONFIRM) {
+        obstacle = false;
+        farCount = 0;
+        Serial.println("CLEAR");
+      }
+    } else {
+      farCount = 0;
+    }
+  }
+}
 
 void loop() {
+  updateObstacle();
 
-  int cm = ultrasonicsensorcheck();
-
-  if (cm <= 8){
-    stopcar();
-    continue;
-  }
   // put your main code here, to run repeatedly:
   while (Serial.available()) {
     String pid_command = Serial.readStringUntil('\n');
@@ -151,10 +182,6 @@ void loop() {
     }
   }
 }
-
-
-// this constant won't change. It's the pin number of the sensor's output:
-
 
 int ultrasonicsensorcheck() {
   // establish variables for duration of the ping, and the distance result

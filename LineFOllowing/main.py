@@ -315,14 +315,14 @@ def turn_to_branch(sock, amount, branch):
     if branch == "left":
         sock = send_command(sock, f"{0:.3f}\n")
         time.sleep(0.1)
-        sock = send_command(sock, f"{-30:.3f}\n")
-        time.sleep(2 * amount)
+        sock = send_command(sock, f"{-60:.3f}\n")
+        time.sleep(1.5 * amount)
         sock = send_command(sock, "STOP\n")
     elif branch == "right":
         sock = send_command(sock, f"{0:.3f}\n")
         time.sleep(0.1)
-        sock = send_command(sock, f"{30:.3f}\n")
-        time.sleep(2 * amount)
+        sock = send_command(sock, f"{60:.3f}\n")
+        time.sleep(1.5 * amount)
         sock = send_command(sock, "STOP\n")
 
     return sock, "centered"
@@ -358,22 +358,22 @@ def main():
     #         elif msg == "CLEAR":
     #             print("not blocked")
     #         time.sleep(0.01)
-    try: 
-        sockLF, result = turn_to_branch(sockLF, 6, "right")  # pick your branch
+    # try: 
+    #     sockLF, result = turn_to_branch(sockLF, 1.5, "right")  # pick your branch
 
-    # try:
+    try:
        
-    #     sockLF, result = follow_line(sockLF, line_follow_camera, True)
+        sockLF, result = follow_line(sockLF, line_follow_camera, True)
     
-    #     if result == "fork":
-    #         sockLF, result = turn_to_branch(sockLF, 1, "right")  # pick your branch
+        if result == "fork":
+            sockLF, result = turn_to_branch(sockLF, .75, "right")  # pick your branch
             
-    #         if result == "centered":
-    #             print("GOING TO SHELF")
-    #             sockLF, result = follow_line(sockLF, line_follow_camera, False)
-    #             if result == "shelf":
-    #                 print("SPINNING")
-    #                 sockLF, result = turn_to_branch(sockLF, 5, "right")  # pick your branch
+            if result == "centered":
+                print("GOING TO SHELF")
+                sockLF, result = follow_line(sockLF, line_follow_camera, False)
+                if result == "shelf":
+                    print("SPINNING")
+                    sockLF, result = turn_to_branch(sockLF, 1, "right")  # pick your branch
     
                 
 
