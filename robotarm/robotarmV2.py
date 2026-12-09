@@ -40,7 +40,7 @@ def ArcToDegree (theta1, theta2, theta3):
 
 
 def SerialSend(angle1, angle2, angle3):
-    message = f"{round(angle1)},{round(angle2)},{round(angle3)},140\n"
+    message = f"{round(angle1)},{round(angle2)},{round(angle3)},80\n"
     arduino.write(message.encode("utf-8"))
     print(f"sending:{message.strip()}")
 

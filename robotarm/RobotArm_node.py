@@ -85,7 +85,7 @@ class RobotArmNode(Node):
             if(action == "start"):
                 self.transition_to("LOADING")
                 try:
-                    success = self.ArmGrab(0, 0, 0, 0, 0,0)
+                    success = self.ArmGrab(106.6, 74.62, -70, 45.25, -131.4, -28.1)
                 except(serial.SerialException, ValueError) as e:
                     self.get_logger().error(str(e))
                     success = False
@@ -106,7 +106,7 @@ class RobotArmNode(Node):
             if(action == "at shelf"):
                 self.transition_to("UNLOADING")
                 try:
-                    success = self.ArmGrab(1, 1, 1, 1, 1, 1)
+                    success = self.ArmGrab(45.25, -131.4, -28.1, 106.6, 74.62, -70)
                 except(serial.SerialException, ValueError) as e:
                     self.get_logger().error(str(e))
                     success = False
