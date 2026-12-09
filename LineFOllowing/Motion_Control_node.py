@@ -61,8 +61,6 @@ class MotionControllNode(Node):
         )
 
 
-
-
         self.detector = Detector(
         families="tag36h11",
         nthreads=1,
@@ -149,6 +147,19 @@ class MotionControllNode(Node):
         self.sockLF, result = follow_line(self.sockLF, self.line_follow_camera, True)
         if result != "fork":
             return False
+
+        direction = ""
+        while True:
+            self.sockAT, frame = self.april_tag_camera.read(self.sockAT)
+            if frame is None:
+                continue
+
+            direction = get_direction(self.detector, frame)
+            print(direction)
+        
+            if direction != "None":
+                break
+
         self.sockLF, result = turn_to_branch(self.sockLF, .75, "right")
 
         if result != "centered":
@@ -158,14 +169,12 @@ class MotionControllNode(Node):
 
         if result != "shelf":
             return False
-        self.sockLF, result = turn_to_branch(self.sockLF, 1, "right")  # pick your branch
+        
+        self.sockLF, result = turn_to_branch(self.sockLF, 1, direction)  # pick your branch
 
         return result == "centered"
         
-
-        
-        
-        
+    
 
     def publish_status(self, action, detail = ""):
         data = {
