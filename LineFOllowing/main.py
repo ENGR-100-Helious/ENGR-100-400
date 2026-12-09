@@ -5,6 +5,11 @@ import socket
 import numpy as np
 import time
 
+import json
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import String
+
 APRIL_TAG_IP = "192.168.50.213"
 LINE_FOLLOW_IP = "192.168.50.214"
 TCP_PORT = 5005
@@ -36,6 +41,159 @@ CENTER_TOLERANCE = 0.1       # |middle error| below this counts as centered (tun
 CENTER_CONFIRM_FRAMES = 3    # consecutive centered frames needed to finish a turn
 TURN_TIMEOUT = 10.0          # seconds before turn_to_branch gives up
 
+
+
+class MotionControllNode(Node):
+    def __init__(self):
+        super().__init__("motioncontrol_node")
+
+        self.mission_sub = self.create_subscription(
+            String,
+            "/mission",
+            self.mission_callback,
+            10
+        )
+
+        self.mission_pub = self.create_publisher(
+            String,
+            "/mission",
+            10
+        )
+
+
+
+
+        self.detector = Detector(
+        families="tag36h11",
+        nthreads=1,
+        quad_decimate=1.0,
+        quad_sigma=0.0,
+        refine_edges=1,
+        decode_sharpening=0.25,
+        debug=0)
+
+        time.sleep(2)
+        self.sockAT = socket_setup(APRIL_TAG_IP)
+        self.sockLF = socket_setup(LINE_FOLLOW_IP)
+
+        self.line_follow_camera = Camera(line_follow_url)
+        self.april_tag_camera = Camera(april_tag_url)
+
+        self.state = "IDLE"
+
+
+
+    def mission_callback(self, msg):
+        try:
+            data = json.loads(msg.data)
+        except ValueError as e:
+            self.get_logger().warning(
+                f"Invalid mission message:{e}"
+            )
+            return
+
+        if not isinstance(data, dict):
+            return
+        action = data.get("action")
+
+        if action in ("loading failed", "unloading failed"):
+            self.transition_to("ERROR")
+            return
+
+        elif self.state == "IDLE":
+            if action == "loading complete":
+                self.transition_to("GOING")
+                self.publish_status(action = "start line following")
+
+                try:
+                    success = self.navigate_to_shelf()
+
+
+                except Exception as e:
+                    self.get_logger().error(str(e))
+                    success = False
+
+                finally:
+                    try:
+                        self.sockLF = send_command(self.sockLF, "999\n")
+                    except OSError as e:
+                        self.get_logger().error(str(e))
+                        success = False
+
+
+                if success:
+                    self.transition_to("READY_TO_UNLOAD")
+                    self.publish_status(action = "at shelf")
+
+                else:
+                    self.transition_to("ERROR")
+                    self.publish_status(action = "navigation failed")
+                    
+        elif self.state == "READY_TO_UNLOAD":
+            if action == "finish unload":
+                self.transition_to("MISSION_COMPLETE")
+    def cleanup(self):
+        try:
+            self.sockLF = send_command(self.sockLF, "999\n")
+        finally:
+            self.sockLF.close()
+            self.sockAT.close()
+
+            self.line_follow_camera.release()
+            self.april_tag_camera.release()
+            cv2.destroyAllWindows()
+
+
+
+    def navigate_to_shelf(self):
+        self.sockLF, result = follow_line(self.sockLF, self.line_follow_camera, True)
+        if result != "fork":
+            return False
+        self.sockLF, result = turn_to_branch(self.sockLF, .75, "right")
+
+        if result != "centered":
+            return False
+        
+        self.sockLF, result = follow_line(self.sockLF, self.line_follow_camera, False)
+
+        if result != "shelf":
+            return False
+        self.sockLF, result = turn_to_branch(self.sockLF, 1, "right")  # pick your branch
+
+        return result == "centered"
+        
+
+        
+        
+        
+
+    def publish_status(self, action, detail = ""):
+        data = {
+            "state": self.state,
+            "action": action,
+            "detail": detail
+        }
+
+        msg = String()
+        msg.data = json.dumps(data)
+
+        self.mission_pub.publish(msg)
+
+    def transition_to(self, new_state):
+        if new_state == self.state:
+            return
+
+        old_state = self.state
+        self.state = new_state
+
+        self.get_logger().info(
+            f"State transition:{old_state} -> {new_state}"
+        )
+
+        self.publish_status(
+            action = "state_changed",
+            detail = f"{old_state} -> {new_state}"
+        )
 
 # ----------------------------------------------------------------------
 # Camera wrapper (keeps the stream open across both functions)
@@ -328,102 +486,23 @@ def turn_to_branch(sock, amount, branch):
     return sock, "centered"
 
 def main():   
-    detector = Detector(
-    families="tag36h11",
-    nthreads=1,
-    quad_decimate=1.0,
-    quad_sigma=0.0,
-    refine_edges=1,
-    decode_sharpening=0.25,
-    debug=0)
+    rclpy.init()
 
-    time.sleep(2)
-    sockAT = socket_setup(APRIL_TAG_IP)
-    sockLF = socket_setup(LINE_FOLLOW_IP)
-
-    line_follow_camera = Camera(line_follow_url)
-    april_tag_camera = Camera(april_tag_url)
-    # try:
-    #     while True:
-    #         # sock, frame = april_tag_camera.read(sockAT)
-    #         # if frame is None:
-    #         #     continue
-    #         # d = get_direction(detector, frame)
-    #         # print(d)
-
-    #         msg = obstacle_message(sockLF)
-    #         print(msg)
-    #         if msg == "OBSTACLE":
-    #             print("blocked")
-    #         elif msg == "CLEAR":
-    #             print("not blocked")
-    #         time.sleep(0.01)
-    # try: 
-    #     sockLF, result = turn_to_branch(sockLF, 1.5, "right")  # pick your branch
+    node = MotionControllNode()
 
     try:
-       
-        sockLF, result = follow_line(sockLF, line_follow_camera, True)
-    
-        if result == "fork":
-            sockLF, result = turn_to_branch(sockLF, .75, "right")  # pick your branch
-            
-            if result == "centered":
-                print("GOING TO SHELF")
-                sockLF, result = follow_line(sockLF, line_follow_camera, False)
-                if result == "shelf":
-                    print("SPINNING")
-                    sockLF, result = turn_to_branch(sockLF, 1, "right")  # pick your branch
-    
-                
+        rclpy.spin(node)
 
-    except Exception as e:
-        print(f"Unexpected error: {e}")
+    except KeyboardInterrupt:
+        pass
     finally:
-        sockLF = send_command(sockLF, "999\n")
-        line_follow_camera.release()
-        cv2.destroyAllWindows()
-        print("Exiting Program")
+        try:
+            node.cleanup()
+        finally:
+            node.destroy_node()
 
-
-    #cap = cv2.VideoCapture(april_tag_url)
-    #print("Camera opened:", cap.isOpened())
-    #frame = cv2.imread("straight line fork.png")
-    #isAtFork = False;
-    #follow_line(sock);
-    #getAprilTagIDs(detector,frame)
-    #time.sleep(5)
-    #follow_line(sock)
-
-
-    
-    # robot arm pick up sequence
-    # check for intersection
-    # follow line until and the intersect
-
-    # check for if at intersection find april tag ids
-    #getAprilTagIDs(detector,frame)
-
-    # take the correct path
-    # follow line until distance sensor detects shelf
-    # Place object with robot arm    
-    # Backup on line until cross
-    # go to pick up location
-    # repeat
-                
-    # except KeyboardInterrupt:
-    #     print("Program interrupted.")
-                
-    # except Exception as e:
-    #     print(f"Unexpected error: {e}")
-    # except OSError:
-    #         pass
-                               
-    #sock.close()
-    #cap.release()
-    #cv2.destroyAllWindows()
-                
-    print("Program Stopped")
+            if rclpy.ok():
+                rclpy.shutdown()
 
 if __name__ == "__main__":
     main()
