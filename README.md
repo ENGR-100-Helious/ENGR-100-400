@@ -21,14 +21,14 @@ level shifting. Confirm the actual wiring before flashing or moving the arm.
 
 ## Host code
 
-- `LineFOllowing/Motion_Control_node.py` is the active ROS 2 navigation node.
+- `ros2/helious_robot/helious_robot/motion_control_node.py` is the active ROS 2 navigation node.
   It sends drive commands only to the navigation ESP32 and reads both camera
-  streams over HTTP. `projectFunctions.py` contains socket and AprilTag helpers.
+  streams over HTTP. `project_functions.py` contains socket and AprilTag helpers.
 - The AprilTag IDs are `45 = middle`, `46 = left`, `47 = right`. The first
   fork-to-aisle turn remains a fixed right turn; the detected tag selects the
   subsequent shelf branch. Missing known tags cause navigation to fail while
   stopped after five seconds.
-- `robotarm/RobotArm_node.py` is the active ROS 2 arm node. It sends
+- `ros2/helious_robot/helious_robot/robot_arm_node.py` is the active ROS 2 arm node. It sends
   `shoulder,elbow,base,gripper\n` to `192.168.50.213:5006`. The ESP32 validates
   and forwards the same four values over UART to `ArduinoAngleControl.ino`.
   TCP delivery has no motion-complete acknowledgement; the node currently uses
@@ -41,6 +41,8 @@ level shifting. Confirm the actual wiring before flashing or moving the arm.
 
 Python host dependencies include ROS 2 `rclpy` and `std_msgs`, OpenCV, NumPy,
 and `pupil_apriltags`. The host must join the same network as both ESP32s.
+See `ros2/README.md` for the Windows workspace setup. The `build/`, `install/`,
+and `log/` directories are generated locally by colcon and are not committed.
 
 ## Repository workflow
 

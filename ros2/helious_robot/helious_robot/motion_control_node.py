@@ -1,5 +1,13 @@
 from pupil_apriltags import Detector
-from projectFunctions import *
+from .project_functions import (
+    detect_line_in_region,
+    draw_fitted_line,
+    get_direction,
+    obstacle_message,
+    open_video,
+    send_command,
+    socket_setup,
+)
 import cv2
 import socket
 import numpy as np
